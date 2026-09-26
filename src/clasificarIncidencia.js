@@ -22,11 +22,14 @@ class ClasificacionError extends Error {
   /**
    * @param {string} message - mensaje seguro para mostrar al cliente.
    * @param {"VALIDACION" | "GEMINI"} tipo
+   * @param {string} [detalleInterno] - detalle solo para logs, nunca se
+   *   envía al cliente (ej. el valor exacto e inesperado que devolvió Gemini).
    */
-  constructor(message, tipo) {
+  constructor(message, tipo, detalleInterno) {
     super(message);
     this.name = "ClasificacionError";
     this.tipo = tipo;
+    this.detalleInterno = detalleInterno;
   }
 }
 
@@ -169,16 +172,32 @@ function validarYFiltrarResultado(data) {
   const { categoria, prioridad, areaResponsable, confianza } = data;
 
   if (!CATEGORIAS.includes(categoria)) {
-    throw new ClasificacionError("Categoría fuera de catálogo devuelta por el modelo.", "GEMINI");
+    throw new ClasificacionError(
+      "Categoría fuera de catálogo devuelta por el modelo.",
+      "GEMINI",
+      `categoria recibida="${categoria}", permitidas=[${CATEGORIAS.join(", ")}]`
+    );
   }
   if (!PRIORIDADES.includes(prioridad)) {
-    throw new ClasificacionError("Prioridad fuera de catálogo devuelta por el modelo.", "GEMINI");
+    throw new ClasificacionError(
+      "Prioridad fuera de catálogo devuelta por el modelo.",
+      "GEMINI",
+      `prioridad recibida="${prioridad}", permitidas=[${PRIORIDADES.join(", ")}]`
+    );
   }
   if (!AREAS.includes(areaResponsable)) {
-    throw new ClasificacionError("Área fuera de catálogo devuelta por el modelo.", "GEMINI");
+    throw new ClasificacionError(
+      "Área fuera de catálogo devuelta por el modelo.",
+      "GEMINI",
+      `areaResponsable recibida="${areaResponsable}", permitidas=[${AREAS.join(", ")}]`
+    );
   }
   if (typeof confianza !== "number" || Number.isNaN(confianza) || confianza < 0 || confianza > 1) {
-    throw new ClasificacionError("Confianza inválida devuelta por el modelo.", "GEMINI");
+    throw new ClasificacionError(
+      "Confianza inválida devuelta por el modelo.",
+      "GEMINI",
+      `confianza recibida=${JSON.stringify(confianza)}`
+    );
   }
 
   return {
@@ -298,8 +317,11 @@ async function clasificarIncidencia({ imagen, titulo, descripcion }) {
   try {
     resultado = validarYFiltrarResultado(data);
   } catch (err) {
+    // detalleInterno trae el valor exacto e inesperado devuelto por Gemini
+    // (ej. que categoria/area envio); solo va al log, nunca al cliente.
+    const detalle = err.detalleInterno ? `${err.message} (${err.detalleInterno})` : err.message;
     console.error(
-      `${prefijo} Respuesta de Gemini inválida — duracionMs=${duracionGeminiMs} detalle="${err.message}"`
+      `${prefijo} Respuesta de Gemini inválida — duracionMs=${duracionGeminiMs} detalle="${detalle}"`
     );
     throw err;
   }
