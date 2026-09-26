@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prueba local - Clasificador de Incidencias</title>
+<style>
+  body {
+    font-family: system-ui, sans-serif;
+    max-width: 640px;
+    margin: 2rem auto;
+    padding: 0 1rem;
+    color: #1a1a1a;
+  }
+  h1 { font-size: 1.4rem; }
+  label { display: block; margin-top: 1.25rem; font-weight: 600; }
+  input[type="text"], textarea {
+    width: 100%;
+    padding: 0.5rem;
+    margin-top: 0.25rem;
+    box-sizing: border-box;
+    font-family: inherit;
+    font-size: 0.95rem;
+  }
+  textarea { min-height: 80px; resize: vertical; }
+  button {
+    margin-top: 1.5rem;
+    padding: 0.6rem 1.2rem;
+    font-size: 1rem;
+    cursor: pointer;
+  }
+  button:disabled { cursor: not-allowed; opacity: 0.6; }
+  #preview {
+    max-width: 220px;
+    margin-top: 0.5rem;
+    display: none;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+  }
+  #resultado {
+    margin-top: 1.5rem;
+    padding: 1rem;
+    border-radius: 6px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: ui-monospace, monospace;
+    font-size: 0.85rem;
+    display: none;
+  }
+  #resultado.ok { background: #e6f4ea; border: 1px solid #34a853; }
+  #resultado.err { background: #fce8e6; border: 1px solid #ea4335; }
+  small { color: #666; display: block; margin-top: 0.25rem; }
+</style>
+</head>
+<body>
+  <h1>Prueba local — POST /clasificar</h1>
+  <p><small>Página temporal solo para probar el endpoint a mano. No forma parte del servicio ni se despliega a Vercel.</small></p>
+
+  <label for="endpoint">URL del endpoint</label>
+  <input type="text" id="endpoint" value="/clasificar">
+  <small>Usa <code>/clasificar</code> si corriste <code>node server.js</code> (este mismo servidor), o cambia a <code>/api/clasificar</code> si estás corriendo <code>vercel dev</code> por separado.</small>
+
+  <label for="clave">Clave interna (header x-urbancloud-key)</label>
+  <input type="text" id="clave" placeholder="Pega aquí tu INTERNAL_API_KEY (déjalo vacío si la dejaste vacía en .env)">
+
+  <label for="titulo">Título</label>
+  <input type="text" id="titulo" placeholder="Ej: Poste de luz apagado">
+
+  <label for="descripcion">Descripción</label>
+  <textarea id="descripcion" placeholder="Ej: El poste de la esquina lleva 3 noches sin encender."></textarea>
+
+  <label for="imagen">Imagen</label>
+  <input type="file" id="imagen" accept="image/*">
+  <img id="preview" alt="Vista previa de la imagen">
+
+  <button id="enviar">Clasificar</button>
+
+  <div id="resultado"></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    $("imagen").addEventListener("change", () => {
+      const file = $("imagen").files[0];
+      const preview = $("preview");
+      if (file) {
+        preview.src = URL.createObjectURL(file);
+        preview.style.display = "block";
+      } else {
+        preview.removeAttribute("src");
+        preview.style.display = "none";
+      }
+    });
+
+    function archivoABase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        // reader.result incluye el prefijo "data:image/...;base64,",
+        // que el endpoint acepta tal cual (lo detecta y lo quita solo).
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("No se pudo leer el archivo de imagen."));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function mostrarResultado(texto, clase) {
+      const resultado = $("resultado");
+      resultado.textContent = texto;
+      resultado.className = clase;
+      resultado.style.display = "block";
+    }
+
+    $("enviar").addEventListener("click", async () => {
+      const endpoint = $("endpoint").value.trim();
+      const clave = $("clave").value.trim();
+      const titulo = $("titulo").value.trim();
+      const descripcion = $("descripcion").value.trim();
+      const file = $("imagen").files[0];
+
+      if (!titulo || !descripcion || !file) {
+        mostrarResultado("Completa título, descripción e imagen antes de enviar.", "err");
+        return;
+      }
+
+      const boton = $("enviar");
+      boton.disabled = true;
+      boton.textContent = "Clasificando...";
+
+      try {
+        const imagenBase64 = await archivoABase64(file);
+
+        const headers = { "Content-Type": "application/json" };
+        if (clave) headers["x-urbancloud-key"] = clave;
+
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ imagen: imagenBase64, titulo, descripcion }),
+        });
+
+        const data = await res.json().catch(() => ({ error: "La respuesta no es JSON válido." }));
+
+        mostrarResultado(
+          `Status HTTP: ${res.status}\n\n${JSON.stringify(data, null, 2)}`,
+          res.ok ? "ok" : "err"
+        );
+      } catch (err) {
+        mostrarResultado("Error de red: " + err.message, "err");
+      } finally {
+        boton.disabled = false;
+        boton.textContent = "Clasificar";
+      }
+    });
+  </script>
+</body>
+</html>

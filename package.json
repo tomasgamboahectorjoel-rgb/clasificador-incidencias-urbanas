@@ -1,0 +1,20 @@
+{
+  "name": "clasificador-incidencias-urbanas",
+  "version": "1.0.0",
+  "description": "Endpoint serverless (Vercel) que clasifica incidencias urbanas usando Gemini (Google AI Studio).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "vercel dev"
+  },
+  "dependencies": {
+    "@google/genai": "^2.24.0",
+    "dotenv": "^18.0.4",
+    "express": "^5.2.1"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}

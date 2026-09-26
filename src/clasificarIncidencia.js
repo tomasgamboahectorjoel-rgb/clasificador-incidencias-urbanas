@@ -1,0 +1,270 @@
+const { GoogleGenAI } = require("@google/genai");
+const { CATEGORIAS, PRIORIDADES, AREAS, MAPEO_CATEGORIA_AREA } = require("./catalogos");
+
+// Límite práctico de tamaño de imagen decodificada (plan gratuito de Vercel).
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // ~4MB
+
+// TODO: verificar en aistudio.google.com que este modelo siga vigente
+// con tier gratuito y soporte de imagen + salida estructurada.
+// (Actualizado: Google restringió gemini-2.5-flash a cuentas que ya lo
+// usaban antes; para proyectos nuevos recomienda gemini-3.5-flash-lite
+// o gemini-3.8-flash. Se eligió flash-lite por ser el equivalente en
+// costo/latencia al 2.5-flash que se usaba antes, y porque soporta
+// imagen como entrada, que es lo que este endpoint necesita.)
+const MODELO_POR_DEFECTO = "gemini-3.5-flash-lite";
+
+/**
+ * Error tipado para distinguir errores de validación de entrada (400)
+ * de errores al comunicarse con Gemini o al interpretar su respuesta (502).
+ */
+class ClasificacionError extends Error {
+  /**
+   * @param {string} message - mensaje seguro para mostrar al cliente.
+   * @param {"VALIDACION" | "GEMINI"} tipo
+   */
+  constructor(message, tipo) {
+    super(message);
+    this.name = "ClasificacionError";
+    this.tipo = tipo;
+  }
+}
+
+/**
+ * Separa un string base64 de imagen de su posible prefijo data URL
+ * (ej. "data:image/jpeg;base64,...") y devuelve el mimeType detectado
+ * junto con los datos base64 puros.
+ * @param {string} imagen
+ * @returns {{ mimeType: string, datosBase64: string }}
+ */
+function extraerDatosImagen(imagen) {
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s.exec(imagen);
+  if (match) {
+    return { mimeType: match[1], datosBase64: match[2] };
+  }
+  // Sin prefijo: se asume JPEG por defecto (formato más común en fotos de celular).
+  return { mimeType: "image/jpeg", datosBase64: imagen };
+}
+
+/**
+ * Valida que un string sea base64 bien formado y que, decodificado,
+ * no exceda el límite práctico de tamaño.
+ * @param {string} datosBase64
+ * @returns {Buffer} el buffer decodificado
+ */
+function validarBase64(datosBase64) {
+  const limpio = datosBase64.trim();
+  if (limpio.length === 0) {
+    throw new ClasificacionError("El campo imagen está vacío.", "VALIDACION");
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(limpio)) {
+    throw new ClasificacionError("El campo imagen no es base64 válido.", "VALIDACION");
+  }
+
+  let buffer;
+  try {
+    buffer = Buffer.from(limpio, "base64");
+  } catch (err) {
+    throw new ClasificacionError("El campo imagen no es base64 válido.", "VALIDACION");
+  }
+
+  if (buffer.length === 0) {
+    throw new ClasificacionError("El campo imagen no es base64 válido.", "VALIDACION");
+  }
+
+  if (buffer.length > MAX_IMAGE_BYTES) {
+    throw new ClasificacionError(
+      `La imagen excede el tamaño máximo permitido (${MAX_IMAGE_BYTES / (1024 * 1024)}MB).`,
+      "VALIDACION"
+    );
+  }
+
+  return buffer;
+}
+
+/**
+ * Construye el texto del prompt para Gemini usando dinámicamente las
+ * listas del catálogo (nunca texto literal de categorías/prioridades/áreas).
+ * @param {string} titulo
+ * @param {string} descripcion
+ * @returns {string}
+ */
+function construirPrompt(titulo, descripcion) {
+  const listaCategorias = CATEGORIAS.join(", ");
+  const listaPrioridades = PRIORIDADES.join(", ");
+  const listaAreas = AREAS.join(", ");
+  const sugerenciasMapeo = Object.entries(MAPEO_CATEGORIA_AREA)
+    .map(([categoria, area]) => `${categoria} -> ${area}`)
+    .join("; ");
+
+  return `Eres un asistente que clasifica reportes ciudadanos de incidencias urbanas para una app de gestión municipal.
+
+Se te da una imagen, un título y una descripción enviados por un ciudadano. Tu tarea tiene dos pasos:
+
+PASO 1 — Validar:
+Decide primero si la imagen, el título y la descripción corresponden realmente a una incidencia urbana visible y creíble (ej. un problema real de infraestructura, limpieza, iluminación, vías o áreas verdes en espacio público).
+Si la imagen es irrelevante, está tan borrosa que no muestra nada reconocible, es un selfie, una captura de pantalla, un meme, contenido no relacionado, o si el texto no describe un problema urbano real, debes devolver "valido": false junto con un "motivo" breve, claro y en español, redactado para mostrárselo directamente al ciudadano (sin tecnicismos).
+
+PASO 2 — Clasificar (solo si "valido" es true):
+- "categoria": elige EXACTAMENTE una de estas opciones, sin inventar otras: ${listaCategorias}.
+- "areaResponsable": elige EXACTAMENTE una de estas opciones, sin inventar otras: ${listaAreas}.
+  Como guía orientativa (no una regla estricta) puedes usar esta correspondencia habitual entre categoría y área: ${sugerenciasMapeo}. Si el caso concreto amerita otra área de la lista permitida, puedes elegirla.
+- "prioridad": elige EXACTAMENTE una de estas opciones, sin inventar otras: ${listaPrioridades}.
+  Criterios:
+  - ALTA: riesgo inmediato para las personas (ej. cables sueltos, hueco profundo en la vía, fuga de agua activa).
+  - MEDIA: molestia relevante para la comunidad sin riesgo inmediato.
+  - BAJA: problema estético o de bajo impacto.
+- "confianza": un número entre 0 y 1 que refleje tu certeza sobre la clasificación.
+
+Datos del reporte:
+Título: "${titulo}"
+Descripción: "${descripcion}"
+
+Responde únicamente con el JSON estructurado solicitado, sin texto adicional.`;
+}
+
+/**
+ * Arma el responseSchema de Gemini a partir del catálogo (nunca con
+ * enums escritos a mano).
+ * @returns {object}
+ */
+function construirResponseSchema() {
+  return {
+    type: "object",
+    properties: {
+      valido: { type: "boolean" },
+      categoria: { type: "string", enum: CATEGORIAS },
+      prioridad: { type: "string", enum: PRIORIDADES },
+      areaResponsable: { type: "string", enum: AREAS },
+      confianza: { type: "number" },
+      motivo: { type: "string" },
+    },
+    required: ["valido"],
+  };
+}
+
+/**
+ * Valida la forma del JSON devuelto por Gemini contra el catálogo
+ * (defensa adicional, ya que responseSchema debería garantizarlo).
+ * @param {any} data
+ * @returns {object} respuesta final filtrada según "valido"
+ */
+function validarYFiltrarResultado(data) {
+  if (!data || typeof data !== "object") {
+    throw new ClasificacionError("Respuesta de clasificación inválida.", "GEMINI");
+  }
+
+  if (typeof data.valido !== "boolean") {
+    throw new ClasificacionError("Respuesta de clasificación inválida.", "GEMINI");
+  }
+
+  if (data.valido === false) {
+    const motivo =
+      typeof data.motivo === "string" && data.motivo.trim().length > 0
+        ? data.motivo.trim()
+        : "La imagen y/o la descripción no corresponden a una incidencia urbana reconocible.";
+    return { valido: false, motivo };
+  }
+
+  const { categoria, prioridad, areaResponsable, confianza } = data;
+
+  if (!CATEGORIAS.includes(categoria)) {
+    throw new ClasificacionError("Categoría fuera de catálogo devuelta por el modelo.", "GEMINI");
+  }
+  if (!PRIORIDADES.includes(prioridad)) {
+    throw new ClasificacionError("Prioridad fuera de catálogo devuelta por el modelo.", "GEMINI");
+  }
+  if (!AREAS.includes(areaResponsable)) {
+    throw new ClasificacionError("Área fuera de catálogo devuelta por el modelo.", "GEMINI");
+  }
+  if (typeof confianza !== "number" || Number.isNaN(confianza) || confianza < 0 || confianza > 1) {
+    throw new ClasificacionError("Confianza inválida devuelta por el modelo.", "GEMINI");
+  }
+
+  return {
+    valido: true,
+    categoria,
+    prioridad,
+    areaResponsable,
+    confianza,
+  };
+}
+
+/**
+ * Clasifica una incidencia urbana usando Gemini a partir de una imagen,
+ * un título y una descripción. Función pura de lógica de negocio: no
+ * conoce nada de Vercel ni de objetos req/res.
+ *
+ * @param {{ imagen: string, titulo: string, descripcion: string }} datos
+ * @returns {Promise<object>} el objeto de respuesta ya filtrado
+ * @throws {ClasificacionError} con tipo "VALIDACION" (400) o "GEMINI" (502)
+ */
+async function clasificarIncidencia({ imagen, titulo, descripcion }) {
+  if (!imagen) {
+    throw new ClasificacionError("Falta el campo: imagen", "VALIDACION");
+  }
+  if (!titulo) {
+    throw new ClasificacionError("Falta el campo: titulo", "VALIDACION");
+  }
+  if (!descripcion) {
+    throw new ClasificacionError("Falta el campo: descripcion", "VALIDACION");
+  }
+
+  const { mimeType, datosBase64 } = extraerDatosImagen(imagen);
+  validarBase64(datosBase64);
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    // Error de configuración del servidor, no del cliente: se trata como
+    // error de Gemini (502) para no exponer detalles internos.
+    console.error("GEMINI_API_KEY no está configurada en las variables de entorno.");
+    throw new ClasificacionError("Servicio de clasificación no disponible.", "GEMINI");
+  }
+
+  const modelo = process.env.GEMINI_MODEL || MODELO_POR_DEFECTO;
+  const ai = new GoogleGenAI({ apiKey });
+
+  let response;
+  try {
+    response = await ai.models.generateContent({
+      model: modelo,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: construirPrompt(titulo, descripcion) },
+            { inlineData: { mimeType, data: datosBase64 } },
+          ],
+        },
+      ],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: construirResponseSchema(),
+      },
+    });
+  } catch (err) {
+    console.error("Error al llamar a la API de Gemini:", err);
+    throw new ClasificacionError("No se pudo completar la clasificación en este momento.", "GEMINI");
+  }
+
+  const textoRespuesta = response && response.text;
+  if (!textoRespuesta) {
+    console.error("Respuesta de Gemini sin contenido de texto:", JSON.stringify(response));
+    throw new ClasificacionError("Respuesta de clasificación vacía.", "GEMINI");
+  }
+
+  let data;
+  try {
+    data = JSON.parse(textoRespuesta);
+  } catch (err) {
+    console.error("No se pudo parsear el JSON de Gemini:", textoRespuesta, err);
+    throw new ClasificacionError("Respuesta de clasificación con formato inválido.", "GEMINI");
+  }
+
+  return validarYFiltrarResultado(data);
+}
+
+module.exports = {
+  clasificarIncidencia,
+  ClasificacionError,
+  MAX_IMAGE_BYTES,
+};
