@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const { GoogleGenAI } = require("@google/genai");
 const { CATEGORIAS, PRIORIDADES, AREAS, MAPEO_CATEGORIA_AREA } = require("./catalogos");
 
@@ -199,29 +200,53 @@ function validarYFiltrarResultado(data) {
  * @throws {ClasificacionError} con tipo "VALIDACION" (400) o "GEMINI" (502)
  */
 async function clasificarIncidencia({ imagen, titulo, descripcion }) {
-  if (!imagen) {
-    throw new ClasificacionError("Falta el campo: imagen", "VALIDACION");
-  }
-  if (!titulo) {
-    throw new ClasificacionError("Falta el campo: titulo", "VALIDACION");
-  }
-  if (!descripcion) {
-    throw new ClasificacionError("Falta el campo: descripcion", "VALIDACION");
+  // ID corto para correlacionar todas las lineas de log de esta misma
+  // solicitud (util si llegan varias al mismo tiempo). El tiempo total
+  // se mide desde aqui hasta que se devuelve o se lanza un error.
+  const requestId = crypto.randomUUID().slice(0, 8);
+  const prefijo = `[clasificar ${requestId}]`;
+  const inicioTotal = Date.now();
+
+  let mimeType, datosBase64, bufferImagen;
+  try {
+    if (!imagen) {
+      throw new ClasificacionError("Falta el campo: imagen", "VALIDACION");
+    }
+    if (!titulo) {
+      throw new ClasificacionError("Falta el campo: titulo", "VALIDACION");
+    }
+    if (!descripcion) {
+      throw new ClasificacionError("Falta el campo: descripcion", "VALIDACION");
+    }
+
+    ({ mimeType, datosBase64 } = extraerDatosImagen(imagen));
+    bufferImagen = validarBase64(datosBase64);
+  } catch (err) {
+    // Error del ciudadano (dato faltante/invalido), no un bug propio:
+    // se loguea como warn, no como error.
+    console.warn(
+      `${prefijo} Validación fallida — duracionMs=${Date.now() - inicioTotal} motivo="${err.message}"`
+    );
+    throw err;
   }
 
-  const { mimeType, datosBase64 } = extraerDatosImagen(imagen);
-  validarBase64(datosBase64);
+  console.log(
+    `${prefijo} Solicitud recibida — titulo="${titulo}" descripcionLen=${descripcion.length} imagenBytes=${bufferImagen.length}`
+  );
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     // Error de configuración del servidor, no del cliente: se trata como
     // error de Gemini (502) para no exponer detalles internos.
-    console.error("GEMINI_API_KEY no está configurada en las variables de entorno.");
+    console.error(`${prefijo} GEMINI_API_KEY no está configurada en las variables de entorno.`);
     throw new ClasificacionError("Servicio de clasificación no disponible.", "GEMINI");
   }
 
   const modelo = process.env.GEMINI_MODEL || MODELO_POR_DEFECTO;
   const ai = new GoogleGenAI({ apiKey });
+
+  console.log(`${prefijo} Llamando a Gemini — modelo=${modelo}`);
+  const inicioGemini = Date.now();
 
   let response;
   try {
@@ -242,13 +267,20 @@ async function clasificarIncidencia({ imagen, titulo, descripcion }) {
       },
     });
   } catch (err) {
-    console.error("Error al llamar a la API de Gemini:", err);
+    const duracionGeminiMs = Date.now() - inicioGemini;
+    console.error(
+      `${prefijo} Error llamando a Gemini — duracionMs=${duracionGeminiMs} detalle="${err.message}"`
+    );
     throw new ClasificacionError("No se pudo completar la clasificación en este momento.", "GEMINI");
   }
 
+  const duracionGeminiMs = Date.now() - inicioGemini;
+
   const textoRespuesta = response && response.text;
   if (!textoRespuesta) {
-    console.error("Respuesta de Gemini sin contenido de texto:", JSON.stringify(response));
+    console.error(
+      `${prefijo} Respuesta de Gemini sin contenido de texto — duracionMs=${duracionGeminiMs}`
+    );
     throw new ClasificacionError("Respuesta de clasificación vacía.", "GEMINI");
   }
 
@@ -256,11 +288,34 @@ async function clasificarIncidencia({ imagen, titulo, descripcion }) {
   try {
     data = JSON.parse(textoRespuesta);
   } catch (err) {
-    console.error("No se pudo parsear el JSON de Gemini:", textoRespuesta, err);
+    console.error(
+      `${prefijo} No se pudo parsear el JSON de Gemini — duracionMs=${duracionGeminiMs} detalle="${err.message}"`
+    );
     throw new ClasificacionError("Respuesta de clasificación con formato inválido.", "GEMINI");
   }
 
-  return validarYFiltrarResultado(data);
+  let resultado;
+  try {
+    resultado = validarYFiltrarResultado(data);
+  } catch (err) {
+    console.error(
+      `${prefijo} Respuesta de Gemini inválida — duracionMs=${duracionGeminiMs} detalle="${err.message}"`
+    );
+    throw err;
+  }
+
+  const duracionTotalMs = Date.now() - inicioTotal;
+  if (resultado.valido) {
+    console.log(
+      `${prefijo} Gemini OK — duracionGeminiMs=${duracionGeminiMs} duracionTotalMs=${duracionTotalMs} valido=true categoria=${resultado.categoria} prioridad=${resultado.prioridad} areaResponsable=${resultado.areaResponsable} confianza=${resultado.confianza}`
+    );
+  } else {
+    console.log(
+      `${prefijo} Gemini OK — duracionGeminiMs=${duracionGeminiMs} duracionTotalMs=${duracionTotalMs} valido=false motivo="${resultado.motivo}"`
+    );
+  }
+
+  return resultado;
 }
 
 module.exports = {
