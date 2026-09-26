@@ -75,8 +75,10 @@ Es un formulario simple (título, descripción, imagen) que arma el
 request y muestra la respuesta JSON tal cual la devuelve el endpoint.
 Vive en [`test-local/index.html`](test-local/index.html), lo sirve el
 mismo `server.js` como archivo estático, y es solo una herramienta de
-desarrollo: no se despliega a Vercel y puedes borrar la carpeta
-`test-local/` en cualquier momento sin afectar el endpoint.
+desarrollo: [`.vercelignore`](.vercelignore) excluye esta carpeta (y
+`server.js`) del deployment de Vercel, así que nunca queda pública en
+producción. Puedes borrar `test-local/` en cualquier momento sin
+afectar el endpoint.
 
 Si dejaste `INTERNAL_API_KEY` configurada en tu `.env`, pega ese mismo
 valor en el campo "Clave interna" del formulario; si la dejaste vacía,

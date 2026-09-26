@@ -1,0 +1,6 @@
+# Estos archivos son solo para desarrollo local (node server.js) y no
+# deben formar parte del deployment de Vercel. Este proyecto es
+# unicamente una API (carpeta /api); no debe exponer ningun frontend
+# publico ni archivos estaticos sin autenticacion.
+test-local/
+server.js
