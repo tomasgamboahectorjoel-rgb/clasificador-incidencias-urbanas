@@ -187,6 +187,10 @@ Incidencia no válida (foto irrelevante, borrosa, selfie, meme, etc.):
 
 Errores:
 
-- `400` — falta un campo, o el base64 de la imagen es inválido/excede ~4MB.
+- `400` — falta un campo, o el base64 de la imagen es inválido/excede ~3MB
+  decodificados (~4MB en base64; se deja margen porque Vercel rechaza con
+  un 413 genérico, antes de llegar a nuestro código, cualquier request
+  cuyo body completo supere ~4.5MB — límite fijo de la plataforma, no
+  configurable).
 - `401` — falta o no coincide el header `x-urbancloud-key`.
 - `502` — error al comunicarse con Gemini o respuesta inesperada del modelo.

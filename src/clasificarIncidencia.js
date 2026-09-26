@@ -2,8 +2,17 @@ const crypto = require("crypto");
 const { GoogleGenAI } = require("@google/genai");
 const { CATEGORIAS, PRIORIDADES, AREAS, MAPEO_CATEGORIA_AREA } = require("./catalogos");
 
-// Límite práctico de tamaño de imagen decodificada (plan gratuito de Vercel).
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // ~4MB
+// Límite práctico de tamaño de imagen decodificada.
+// Vercel rechaza (413 FUNCTION_PAYLOAD_TOO_LARGE, antes de que este codigo
+// corra) cualquier request cuyo body completo supere ~4.5MB, y ese limite
+// NO es configurable. Como base64 infla el tamaño real de la imagen un
+// ~33%, un limite de "4MB decodificados" permitiria un body de hasta
+// ~5.3MB — Vercel lo cortaria antes que nosotros, y el ciudadano veria
+// el error generico de la plataforma en vez de nuestro mensaje en
+// español (y no quedaria nada en los logs, porque el codigo nunca corre).
+// Por eso se deja margen: 3MB decodificados ~= 4MB en base64 + espacio
+// para titulo/descripcion, quedando comodo bajo el limite de Vercel.
+const MAX_IMAGE_BYTES = 3 * 1024 * 1024; // ~3MB
 
 // TODO: verificar en aistudio.google.com que este modelo siga vigente
 // con tier gratuito y soporte de imagen + salida estructurada.
