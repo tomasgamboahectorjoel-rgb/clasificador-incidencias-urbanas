@@ -19,6 +19,11 @@ const app = express();
 app.use(express.json({ limit: "10mb" }));
 
 app.post("/clasificar", clasificarHandler);
+// El navegador manda un preflight OPTIONS antes del POST cuando se llama
+// desde otro origen (ej. probando contra la URL de producción en Vercel
+// desde este servidor local); lo enruta al mismo handler, que responde
+// los headers CORS y un 204.
+app.options("/clasificar", clasificarHandler);
 
 // Página HTML temporal para probar el endpoint a mano desde el navegador
 // (formulario con título/descripción/imagen). Sirve desde el mismo

@@ -10,8 +10,20 @@ const { clasificarIncidencia, ClasificacionError } = require("../src/clasificarI
  * @param {import("http").ServerResponse} res
  */
 module.exports = async function handler(req, res) {
+  // CORS: permite llamar al endpoint desde un navegador en otro origen
+  // (ej. la pagina de prueba local test-local/index.html apuntando a la
+  // URL de produccion, o un futuro frontend). No afecta llamadas
+  // servidor-a-servidor, que ignoran CORS por completo.
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, x-urbancloud-key");
+
+  if (req.method === "OPTIONS") {
+    return res.status(204).end();
+  }
+
   if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
+    res.setHeader("Allow", "POST, OPTIONS");
     return res.status(405).json({ error: "Método no permitido. Usa POST." });
   }
 
