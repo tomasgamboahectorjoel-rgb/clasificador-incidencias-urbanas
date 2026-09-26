@@ -1,0 +1,4 @@
+# Normaliza los saltos de linea a LF en el repositorio, sin importar el
+# sistema operativo de quien clona/commitea (evita el aviso de git en
+# Windows: "LF will be replaced by CRLF").
+* text=auto eol=lf
