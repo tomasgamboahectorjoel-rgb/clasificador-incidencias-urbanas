@@ -176,6 +176,12 @@ Incidencia válida:
 }
 ```
 
+Si la foto no encaja claramente en ninguna categoría, la respuesta sigue
+siendo `200` con `"categoria": "OTRO"` y `"confianza"` baja (~0.2). El
+endpoint nunca devuelve valores fuera de `src/catalogos.js`: si el modelo
+se sale del contrato, se corrige con un fallback y queda registrado en
+los logs de Vercel.
+
 Incidencia no válida (foto irrelevante, borrosa, selfie, meme, etc.):
 
 ```json

@@ -1,6 +1,15 @@
 const crypto = require("crypto");
 const { GoogleGenAI } = require("@google/genai");
-const { CATEGORIAS, PRIORIDADES, AREAS, MAPEO_CATEGORIA_AREA } = require("./catalogos");
+const {
+  CATEGORIAS,
+  PRIORIDADES,
+  AREAS,
+  MAPEO_CATEGORIA_AREA,
+  CATEGORIA_FALLBACK,
+  PRIORIDAD_FALLBACK,
+  AREA_FALLBACK,
+  CONFIANZA_FALLBACK,
+} = require("./catalogos");
 
 // Límite práctico de tamaño de imagen decodificada.
 // Vercel rechaza (413 FUNCTION_PAYLOAD_TOO_LARGE, antes de que este codigo
@@ -127,6 +136,7 @@ PASO 2 — Clasificar (solo si "valido" es true):
   - MEDIA: molestia relevante para la comunidad sin riesgo inmediato.
   - BAJA: problema estético o de bajo impacto.
 - "confianza": un número entre 0 y 1 que refleje tu certeza sobre la clasificación.
+- Si la foto no encaja claramente en ninguna de las categorías anteriores, usa "${CATEGORIA_FALLBACK}" con una confianza baja (cercana a ${CONFIANZA_FALLBACK}). Nunca inventes una categoría nueva.
 
 Datos del reporte:
 Título: "${titulo}"
@@ -175,46 +185,49 @@ function validarYFiltrarResultado(data) {
       typeof data.motivo === "string" && data.motivo.trim().length > 0
         ? data.motivo.trim()
         : "La imagen y/o la descripción no corresponden a una incidencia urbana reconocible.";
-    return { valido: false, motivo };
+    return { resultado: { valido: false, motivo }, ajustes: [] };
   }
 
-  const { categoria, prioridad, areaResponsable, confianza } = data;
+  // Nunca se devuelve un valor fuera de catálogo: si el modelo se sale del
+  // contrato, se aplica un fallback y se registra qué se corrigió (ajustes),
+  // para que el log de Vercel muestre el valor original.
+  let { categoria, prioridad, areaResponsable, confianza } = data;
+  const ajustes = [];
 
   if (!CATEGORIAS.includes(categoria)) {
-    throw new ClasificacionError(
-      "Categoría fuera de catálogo devuelta por el modelo.",
-      "GEMINI",
-      `categoria recibida="${categoria}", permitidas=[${CATEGORIAS.join(", ")}]`
-    );
+    ajustes.push(`categoria recibida="${categoria}" -> ${CATEGORIA_FALLBACK}`);
+    categoria = CATEGORIA_FALLBACK;
+    // Foto que no encaja bien: OTRO con confianza baja, como lo pide el contrato.
+    confianza = CONFIANZA_FALLBACK;
   }
   if (!PRIORIDADES.includes(prioridad)) {
-    throw new ClasificacionError(
-      "Prioridad fuera de catálogo devuelta por el modelo.",
-      "GEMINI",
-      `prioridad recibida="${prioridad}", permitidas=[${PRIORIDADES.join(", ")}]`
-    );
+    ajustes.push(`prioridad recibida="${prioridad}" -> ${PRIORIDAD_FALLBACK}`);
+    prioridad = PRIORIDAD_FALLBACK;
   }
   if (!AREAS.includes(areaResponsable)) {
-    throw new ClasificacionError(
-      "Área fuera de catálogo devuelta por el modelo.",
-      "GEMINI",
-      `areaResponsable recibida="${areaResponsable}", permitidas=[${AREAS.join(", ")}]`
-    );
+    const areaSugerida = MAPEO_CATEGORIA_AREA[categoria] || AREA_FALLBACK;
+    ajustes.push(`areaResponsable recibida="${areaResponsable}" -> ${areaSugerida}`);
+    areaResponsable = areaSugerida;
   }
-  if (typeof confianza !== "number" || Number.isNaN(confianza) || confianza < 0 || confianza > 1) {
-    throw new ClasificacionError(
-      "Confianza inválida devuelta por el modelo.",
-      "GEMINI",
-      `confianza recibida=${JSON.stringify(confianza)}`
-    );
+  if (typeof confianza !== "number" || Number.isNaN(confianza)) {
+    ajustes.push(`confianza recibida=${JSON.stringify(confianza)} -> ${CONFIANZA_FALLBACK}`);
+    confianza = CONFIANZA_FALLBACK;
+  } else if (confianza < 0 || confianza > 1) {
+    // Mantenerla dentro de [0, 1] en vez de rechazar la respuesta.
+    const original = confianza;
+    confianza = Math.min(1, Math.max(0, confianza));
+    ajustes.push(`confianza recibida=${original} -> ${confianza}`);
   }
 
   return {
-    valido: true,
-    categoria,
-    prioridad,
-    areaResponsable,
-    confianza,
+    resultado: {
+      valido: true,
+      categoria,
+      prioridad,
+      areaResponsable,
+      confianza,
+    },
+    ajustes,
   };
 }
 
@@ -323,16 +336,23 @@ async function clasificarIncidencia({ imagen, titulo, descripcion }) {
   }
 
   let resultado;
+  let ajustes;
   try {
-    resultado = validarYFiltrarResultado(data);
+    ({ resultado, ajustes } = validarYFiltrarResultado(data));
   } catch (err) {
-    // detalleInterno trae el valor exacto e inesperado devuelto por Gemini
-    // (ej. que categoria/area envio); solo va al log, nunca al cliente.
     const detalle = err.detalleInterno ? `${err.message} (${err.detalleInterno})` : err.message;
     console.error(
       `${prefijo} Respuesta de Gemini inválida — duracionMs=${duracionGeminiMs} detalle="${detalle}"`
     );
     throw err;
+  }
+
+  if (ajustes.length > 0) {
+    // Gemini se salio del contrato y se corrigio con fallback; queda registrado
+    // el valor original para poder revisarlo en los logs de Vercel.
+    console.warn(
+      `${prefijo} Respuesta de Gemini corregida con fallback — ajustes=[${ajustes.join("; ")}]`
+    );
   }
 
   const duracionTotalMs = Date.now() - inicioTotal;

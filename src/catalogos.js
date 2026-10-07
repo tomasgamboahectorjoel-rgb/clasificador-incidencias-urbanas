@@ -6,14 +6,17 @@
 
 /**
  * Categorías de incidencias urbanas permitidas.
+ * Los valores de categoría siguen el contrato acordado con la app
+ * (equivalen a las categorías activas de la tabla Categoría en Supabase).
  * @type {string[]}
  */
 const CATEGORIAS = [
   "ILUMINACION",
   "LIMPIEZA",
-  "VIAS_PISTAS",
-  "PARQUES_AREAS_VERDES",
-  "INFRAESTRUCTURA_SERVICIOS",
+  "VIAS_Y_PISTAS",
+  "PARQUES",
+  "SERVICIOS",
+  "OTRO",
 ];
 
 /**
@@ -28,10 +31,10 @@ const PRIORIDADES = ["ALTA", "MEDIA", "BAJA"];
  */
 const AREAS = [
   "ALUMBRADO_PUBLICO",
-  "SERVICIOS_AMBIENTALES",
   "MANTENIMIENTO",
+  "SERVICIOS_AMBIENTALES",
   "AREAS_VERDES",
-  "VIAS_OBRAS",
+  "VIAS_Y_OBRAS",
 ];
 
 /**
@@ -43,16 +46,28 @@ const AREAS = [
 const MAPEO_CATEGORIA_AREA = {
   ILUMINACION: "ALUMBRADO_PUBLICO",
   LIMPIEZA: "SERVICIOS_AMBIENTALES",
-  VIAS_PISTAS: "MANTENIMIENTO",
-  PARQUES_AREAS_VERDES: "AREAS_VERDES",
-  // INFRAESTRUCTURA_SERVICIOS puede recaer en VIAS_OBRAS o MANTENIMIENTO
-  // según el caso concreto; se deja VIAS_OBRAS como valor por defecto.
-  INFRAESTRUCTURA_SERVICIOS: "VIAS_OBRAS",
+  VIAS_Y_PISTAS: "MANTENIMIENTO",
+  PARQUES: "AREAS_VERDES",
+  SERVICIOS: "VIAS_Y_OBRAS",
+  OTRO: "MANTENIMIENTO",
 };
+
+/**
+ * Valores de respaldo cuando la foto no encaja bien en ninguna categoría
+ * o el modelo devuelve algo fuera de catálogo. Nunca se inventa un valor nuevo.
+ */
+const CATEGORIA_FALLBACK = "OTRO";
+const PRIORIDAD_FALLBACK = "MEDIA";
+const AREA_FALLBACK = "MANTENIMIENTO";
+const CONFIANZA_FALLBACK = 0.2;
 
 module.exports = {
   CATEGORIAS,
   PRIORIDADES,
   AREAS,
   MAPEO_CATEGORIA_AREA,
+  CATEGORIA_FALLBACK,
+  PRIORIDAD_FALLBACK,
+  AREA_FALLBACK,
+  CONFIANZA_FALLBACK,
 };
