@@ -50,10 +50,10 @@ module.exports = async function handler(req, res) {
     }
   }
 
-  const { imagen, titulo, descripcion } = body || {};
+  const { imagen, titulo, descripcion, nivel } = body || {};
 
   try {
-    const resultado = await clasificarIncidencia({ imagen, titulo, descripcion });
+    const resultado = await clasificarIncidencia({ imagen, titulo, descripcion, nivel });
     return res.status(200).json(resultado);
   } catch (err) {
     if (err instanceof ClasificacionError) {
