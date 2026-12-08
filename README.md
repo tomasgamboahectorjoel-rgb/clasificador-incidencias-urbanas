@@ -48,6 +48,11 @@ cp .env.example .env
   + salida estructurada; `gemini-2.5-flash` quedó restringido solo a
   cuentas que ya lo usaban antes, Google recomienda `gemini-3.5-flash-lite`
   o `gemini-3.8-flash` para proyectos nuevos).
+- `GEMINI_MODEL_BASICO`, `GEMINI_MODEL_INTERMEDIO`, `GEMINI_MODEL_AVANZADO`:
+  opcionales, modelo que se usa cuando el backend envía `nivel` en el body
+  (`basico`, `intermedio` o `avanzado`, según el plan de la institución).
+  Un nivel desconocido o sin variable usa `GEMINI_MODEL`. La respuesta
+  incluye el campo `modelo` con el modelo que respondió.
 - `INTERNAL_API_KEY`: un valor secreto propio (ej. `openssl rand -hex 32`)
   que el backend de UrbanCloud AI debe enviar en el header
   `x-urbancloud-key` para poder llamar al endpoint. Si se deja vacía,

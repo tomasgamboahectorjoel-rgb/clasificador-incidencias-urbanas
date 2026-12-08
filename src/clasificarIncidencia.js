@@ -32,6 +32,25 @@ const MAX_IMAGE_BYTES = 3 * 1024 * 1024; // ~3MB
 // imagen como entrada, que es lo que este endpoint necesita.)
 const MODELO_POR_DEFECTO = "gemini-3.5-flash-lite";
 
+// Nivel de IA que pide UrbanCloud AI segun el plan de la institucion
+// (basico, intermedio o avanzado). Cada nivel apunta a una variable de
+// entorno con el nombre del modelo, de modo que cambiar de modelo no
+// requiere tocar codigo. Un nivel desconocido o sin variable configurada
+// usa el modelo de siempre (GEMINI_MODEL o el modelo por defecto): el
+// cliente solo puede elegir entre los modelos que el operador configuro.
+const VARIABLE_POR_NIVEL = {
+  basico: "GEMINI_MODEL_BASICO",
+  intermedio: "GEMINI_MODEL_INTERMEDIO",
+  avanzado: "GEMINI_MODEL_AVANZADO",
+};
+
+function elegirModelo(nivel) {
+  const variable = typeof nivel === "string" && Object.hasOwn(VARIABLE_POR_NIVEL, nivel)
+    ? VARIABLE_POR_NIVEL[nivel]
+    : null;
+  return (variable && process.env[variable]) || process.env.GEMINI_MODEL || MODELO_POR_DEFECTO;
+}
+
 /**
  * Error tipado para distinguir errores de validación de entrada (400)
  * de errores al comunicarse con Gemini o al interpretar su respuesta (502).
@@ -161,7 +180,10 @@ function construirResponseSchema() {
       confianza: { type: "number" },
       motivo: { type: "string" },
     },
-    required: ["valido"],
+    // Los modelos de la familia 3.8 y 4 omiten campos opcionales (confianza y
+    // areaResponsable), lo que activaba los valores de reserva. Se exigen todos
+    // salvo "motivo", que solo aplica a los reportes no válidos.
+    required: ["valido", "categoria", "prioridad", "areaResponsable", "confianza"],
   };
 }
 
@@ -236,11 +258,11 @@ function validarYFiltrarResultado(data) {
  * un título y una descripción. Función pura de lógica de negocio: no
  * conoce nada de Vercel ni de objetos req/res.
  *
- * @param {{ imagen: string, titulo: string, descripcion: string }} datos
+ * @param {{ imagen: string, titulo: string, descripcion: string, nivel?: string }} datos
  * @returns {Promise<object>} el objeto de respuesta ya filtrado
  * @throws {ClasificacionError} con tipo "VALIDACION" (400) o "GEMINI" (502)
  */
-async function clasificarIncidencia({ imagen, titulo, descripcion }) {
+async function clasificarIncidencia({ imagen, titulo, descripcion, nivel }) {
   // ID corto para correlacionar todas las lineas de log de esta misma
   // solicitud (util si llegan varias al mismo tiempo). El tiempo total
   // se mide desde aqui hasta que se devuelve o se lanza un error.
@@ -283,7 +305,7 @@ async function clasificarIncidencia({ imagen, titulo, descripcion }) {
     throw new ClasificacionError("Servicio de clasificación no disponible.", "GEMINI");
   }
 
-  const modelo = process.env.GEMINI_MODEL || MODELO_POR_DEFECTO;
+  const modelo = elegirModelo(nivel);
   const ai = new GoogleGenAI({ apiKey });
 
   console.log(`${prefijo} Llamando a Gemini — modelo=${modelo}`);
@@ -366,11 +388,13 @@ async function clasificarIncidencia({ imagen, titulo, descripcion }) {
     );
   }
 
-  return resultado;
+  // Se informa que modelo respondio para dejarlo registrado junto al reporte.
+  return { ...resultado, modelo };
 }
 
 module.exports = {
   clasificarIncidencia,
+  elegirModelo,
   ClasificacionError,
   MAX_IMAGE_BYTES,
 };
