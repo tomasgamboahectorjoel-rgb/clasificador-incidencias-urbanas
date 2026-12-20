@@ -4,3 +4,4 @@
 # publico ni archivos estaticos sin autenticacion.
 test-local/
 server.js
+test/
